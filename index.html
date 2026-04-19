@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>16:9 色彩比例提取器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* 隐藏原生文件输入框 */
+        input[type="file"] {
+            display: none;
+        }
+        /* 拖拽高亮样式 */
+        .drag-over {
+            border-color: #3b82f6 !important;
+            background-color: #eff6ff !important;
+        }
+        /* 棋盘格背景，用于预览透明图片 */
+        .checkerboard {
+            background-image: 
+                linear-gradient(45deg, #ccc 25%, transparent 25%), 
+                linear-gradient(135deg, #ccc 25%, transparent 25%),
+                linear-gradient(45deg, transparent 75%, #ccc 75%),
+                linear-gradient(135deg, transparent 75%, #ccc 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 10px 0, 10px -10px, 0px 10px;
+            background-color: #eee;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8 text-gray-800 flex flex-col items-center">
+
+    <div class="max-w-5xl w-full bg-white rounded-2xl shadow-xl overflow-hidden">
+        <!-- 头部 -->
+        <div class="bg-gray-900 text-white p-6 text-center">
+            <h1 class="text-3xl font-bold tracking-tight">16:9 色彩比例提取器</h1>
+            <p class="text-gray-400 mt-2 text-sm">上传图片，自动分析主色调，并按像素面积比例生成 16:9 色卡</p>
+        </div>
+
+        <div class="p-6 md:p-10 space-y-8">
+            
+            <!-- 上传区域与设置 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <!-- 拖拽上传区 -->
+                <div id="drop-zone" class="border-2 border-dashed border-gray-300 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-colors hover:border-blue-500 hover:bg-blue-50 min-h-[200px]">
+                    <svg class="w-12 h-12 text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                    <p class="text-lg font-medium text-gray-700">点击上传 或 拖拽图片至此</p>
+                    <p class="text-sm text-gray-500 mt-2">支持 JPG, PNG, WEBP</p>
+                    <input type="file" id="file-input" accept="image/*">
+                </div>
+
+                <!-- 控制面板 -->
+                <div class="flex flex-col justify-center space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">提取颜色数量 (3 - 12)</label>
+                        <div class="flex items-center gap-4">
+                            <input type="range" id="color-count" min="3" max="12" value="6" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                            <span id="color-count-value" class="font-mono text-lg font-semibold w-8 text-center">6</span>
+                        </div>
+                    </div>
+                    
+                    <button id="extract-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-lg shadow-md transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed" disabled>
+                        提取色彩谱
+                    </button>
+                </div>
+            </div>
+
+            <!-- 结果展示区 (默认隐藏) -->
+            <div id="result-area" class="hidden space-y-8 animate-fade-in pt-4 border-t border-gray-100">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <!-- 原图预览 -->
+                    <div class="col-span-1 flex flex-col items-center">
+                        <h3 class="text-sm font-semibold text-gray-500 uppercase mb-3 tracking-wider">原图预览</h3>
+                        <div class="rounded-lg overflow-hidden border border-gray-200 checkerboard shadow-inner w-full max-w-[250px]">
+                            <img id="preview-img" src="" alt="预览" class="w-full h-auto object-contain max-h-[300px]">
+                        </div>
+                    </div>
+                    
+                    <!-- 16:9 生成结果 -->
+                    <div class="col-span-1 md:col-span-2 flex flex-col items-center w-full">
+                        <h3 class="text-sm font-semibold text-gray-500 uppercase mb-3 tracking-wider">16:9 比例色卡</h3>
+                        <div class="w-full rounded-lg overflow-hidden shadow-lg border border-gray-200 relative group">
+                            <!-- Canvas 容器 (强制16:9比例) -->
+                            <div class="relative w-full pb-[56.25%]"> 
+                                <canvas id="output-canvas" class="absolute top-0 left-0 w-full h-full"></canvas>
+                            </div>
+                            <!-- 下载按钮浮层 -->
+                            <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <button id="download-btn" class="bg-white text-gray-900 font-semibold py-2 px-6 rounded-full shadow-xl hover:scale-105 transition-transform flex items-center gap-2">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                    保存高清图
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <!-- 色彩详情列表 -->
+                        <div id="color-details" class="w-full flex flex-wrap gap-2 mt-4 justify-center">
+                            <!-- 色块由JS动态生成 -->
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- 隐藏的Canvas用于图片色彩分析 -->
+    <canvas id="analysis-canvas" style="display:none;"></canvas>
+
+    <script>
+        // DOM 元素获取
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const colorCountSlider = document.getElementById('color-count');
+        const colorCountValue = document.getElementById('color-count-value');
+        const extractBtn = document.getElementById('extract-btn');
+        const resultArea = document.getElementById('result-area');
+        const previewImg = document.getElementById('preview-img');
+        const outputCanvas = document.getElementById('output-canvas');
+        const downloadBtn = document.getElementById('download-btn');
+        const colorDetails = document.getElementById('color-details');
+        const analysisCanvas = document.getElementById('analysis-canvas');
+        const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+        const outputCtx = outputCanvas.getContext('2d');
+
+        let currentImage = null;
+
+        // UI 交互绑定
+        colorCountSlider.addEventListener('input', (e) => {
+            colorCountValue.textContent = e.target.value;
+        });
+
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        });
+
+        dropZone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files.length > 0) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        extractBtn.addEventListener('click', () => {
+            if (!currentImage) return;
+            
+            // 显示加载状态
+            extractBtn.textContent = '分析中...';
+            extractBtn.disabled = true;
+
+            // 使用 setTimeout 让 UI 有机会更新
+            setTimeout(() => {
+                const numColors = parseInt(colorCountSlider.value, 10);
+                const colors = extractColors(currentImage, numColors);
+                renderOutput(colors);
+                
+                // 恢复按钮状态
+                extractBtn.textContent = '重新提取色彩谱';
+                extractBtn.disabled = false;
+                resultArea.classList.remove('hidden');
+            }, 50);
+        });
+
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = `palette-16-9-${Date.now()}.png`;
+            link.href = outputCanvas.toDataURL('image/png');
+            link.click();
+        });
+
+        // 处理文件读取
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) {
+                alert('请上传图片文件！');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    currentImage = img;
+                    previewImg.src = e.target.result;
+                    extractBtn.disabled = false;
+                    resultArea.classList.add('hidden'); // 上传新图后先隐藏结果
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // 核心色彩提取算法
+        function extractColors(image, maxColors) {
+            // 1. 将图片绘制到缩小版的画布上，提升处理速度并天然起到一种像素合并(量化)的作用
+            const maxSize = 250; 
+            let width = image.width;
+            let height = image.height;
+            if (width > maxSize || height > maxSize) {
+                const ratio = Math.min(maxSize / width, maxSize / height);
+                width = Math.floor(width * ratio);
+                height = Math.floor(height * ratio);
+            }
+            
+            analysisCanvas.width = width;
+            analysisCanvas.height = height;
+            analysisCtx.clearRect(0, 0, width, height);
+            analysisCtx.drawImage(image, 0, 0, width, height);
+
+            const imageData = analysisCtx.getImageData(0, 0, width, height).data;
+            
+            // 2. 颜色量化分组 (Color Quantization)
+            const colorCounts = {};
+            const quantizeStep = 32; // 将 RGB 空间划分为较粗的网格
+
+            for (let i = 0; i < imageData.length; i += 4) {
+                const r = imageData[i];
+                const g = imageData[i+1];
+                const b = imageData[i+2];
+                const a = imageData[i+3];
+                
+                // 跳过透明像素或过度接近纯黑纯白的极少量像素 (可选优化)
+                if (a < 128) continue; 
+
+                // 将颜色对齐到网格中
+                const rq = Math.round(r / quantizeStep) * quantizeStep;
+                const gq = Math.round(g / quantizeStep) * quantizeStep;
+                const bq = Math.round(b / quantizeStep) * quantizeStep;
+                const key = `${rq},${gq},${bq}`;
+
+                if (!colorCounts[key]) {
+                    colorCounts[key] = { r: 0, g: 0, b: 0, count: 0 };
+                }
+                colorCounts[key].r += r;
+                colorCounts[key].g += g;
+                colorCounts[key].b += b;
+                colorCounts[key].count++;
+            }
+
+            // 3. 计算每个组的平均颜色
+            let bins = Object.values(colorCounts).map(bin => ({
+                r: Math.round(bin.r / bin.count),
+                g: Math.round(bin.g / bin.count),
+                b: Math.round(bin.b / bin.count),
+                count: bin.count
+            }));
+
+            // 按频次降序排序
+            bins.sort((a, b) => b.count - a.count);
+
+            // 4. 筛选出具有差异性的主要颜色
+            const selectedColors = [];
+            const distanceThreshold = 50; // 颜色之间的最小欧氏距离，防止选出极为相似的颜色
+
+            for (const bin of bins) {
+                if (selectedColors.length >= maxColors) break;
+
+                let isDistinct = true;
+                for (const sel of selectedColors) {
+                    // 计算三维色彩空间距离
+                    const dist = Math.sqrt(Math.pow(sel.r - bin.r, 2) + Math.pow(sel.g - bin.g, 2) + Math.pow(sel.b - bin.b, 2));
+                    if (dist < distanceThreshold) {
+                        isDistinct = false;
+                        // 如果颜色太相似，将面积占比加给已选的主色，以保证总比例不流失
+                        sel.count += bin.count;
+                        break;
+                    }
+                }
+                
+                if (isDistinct) {
+                    selectedColors.push(bin);
+                }
+            }
+
+            // 5. 格式化输出 (计算真实比例)
+            const totalPixels = selectedColors.reduce((sum, c) => sum + c.count, 0);
+            
+            return selectedColors.map(c => {
+                const hex = rgbToHex(c.r, c.g, c.b);
+                return {
+                    r: c.r,
+                    g: c.g,
+                    b: c.b,
+                    hex: hex,
+                    ratio: c.count / totalPixels,
+                    // 计算亮度用于决定文字是黑还是白
+                    textColor: getLuminance(c.r, c.g, c.b) > 128 ? '#000000' : '#FFFFFF'
+                };
+            });
+        }
+
+        // 渲染 16:9 画布和信息
+        function renderOutput(colors) {
+            // 设置输出分辨率 (1920x1080 -> 标准16:9 HD)
+            const outWidth = 1920;
+            const outHeight = 1080;
+            outputCanvas.width = outWidth;
+            outputCanvas.height = outHeight;
+
+            let currentX = 0;
+
+            // 清理详情区
+            colorDetails.innerHTML = '';
+
+            colors.forEach(color => {
+                // 根据比例计算当前色块宽度
+                const blockWidth = outWidth * color.ratio;
+
+                // 绘制矩形色块
+                outputCtx.fillStyle = color.hex;
+                outputCtx.fillRect(currentX, 0, blockWidth, outHeight);
+
+                // 绘制文本 (在画布上)
+                outputCtx.fillStyle = color.textColor;
+                outputCtx.font = "bold 48px 'JetBrains Mono', monospace, sans-serif";
+                outputCtx.textAlign = "center";
+                outputCtx.textBaseline = "middle";
+                
+                // 将文字旋转 90 度放置，无论色块多窄都能良好显示
+                outputCtx.save();
+                // 移动到色块底部中间偏上的位置
+                outputCtx.translate(currentX + blockWidth / 2, outHeight - 120);
+                outputCtx.rotate(-Math.PI / 2); // 逆时针旋转90度
+                outputCtx.fillText(color.hex.toUpperCase(), 0, 0);
+                
+                // 绘制比例数值
+                outputCtx.font = "32px 'Inter', sans-serif";
+                outputCtx.fillStyle = color.textColor;
+                outputCtx.globalAlpha = 0.7; // 稍微透明一点区分层级
+                outputCtx.fillText((color.ratio * 100).toFixed(1) + "%", 180, 0);
+                
+                outputCtx.restore();
+
+                // 增加底部详情 HTML 元素
+                const detailEl = document.createElement('div');
+                detailEl.className = 'flex items-center space-x-2 bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-md';
+                detailEl.innerHTML = `
+                    <div class="w-4 h-4 rounded shadow-sm border border-gray-300" style="background-color: ${color.hex}"></div>
+                    <span class="font-mono text-sm text-gray-700">${color.hex.toUpperCase()}</span>
+                    <span class="text-xs text-gray-400 w-12 text-right">${(color.ratio * 100).toFixed(1)}%</span>
+                `;
+                colorDetails.appendChild(detailEl);
+
+                currentX += blockWidth;
+            });
+        }
+
+        // 辅助函数：RGB 转 Hex
+        function rgbToHex(r, g, b) {
+            return "#" + (1 << 24 | r << 16 | g << 8 | b).toString(16).slice(1).toUpperCase();
+        }
+
+        // 辅助函数：计算亮度 (用于判断叠加文字颜色)
+        function getLuminance(r, g, b) {
+            return 0.299 * r + 0.587 * g + 0.114 * b;
+        }
+
+    </script>
+</body>
+</html>
